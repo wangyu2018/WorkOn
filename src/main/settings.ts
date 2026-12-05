@@ -2,6 +2,7 @@
  * 设置持久化（userData/settings.json）
  */
 import { app } from 'electron'
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { AppSettings, DEFAULT_SETTINGS, DEFAULT_WIDGET_DISPLAY, type WidgetDisplayOptions } from '@shared/types'
@@ -43,6 +44,11 @@ export function initSettings(): AppSettings {
   // 迁移②：隐私同意门——老用户（已有 settings.json）不回弹同意卡，视为已同意
   if (raw && raw.privacyConsent === undefined) {
     current.privacyConsent = 'granted'
+    dirty = true
+  }
+  // 本地集成 WS：为存量/新配置补齐随机令牌，避免任何本机网页或进程直接读取桌面状态
+  if (!current.wsToken) {
+    current.wsToken = crypto.randomBytes(24).toString('hex')
     dirty = true
   }
   if (current.darkTone !== 'void' && current.darkTone !== 'navy') {

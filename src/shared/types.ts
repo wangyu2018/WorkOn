@@ -903,8 +903,12 @@ export interface AppSettings {
   onerEndpoint: string
   onerToken: string
   onerAutoSyncMin: number // 0=关闭
+  /** 局域网节点接入开关；默认 false，仅允许本机/已配置的隧道连接 */
+  nodeLanEnabled: boolean
   wsEnabled: boolean
   wsPort: number // 默认 18765
+  /** 本地 WS 访问令牌；首次启动自动生成，外部工具需通过 ?token= 或 Authorization 传入 */
+  wsToken: string
   stateSnapshot: boolean // 写 state.json 快照
   meetingMode: 'stealth' | 'quiet' | 'assist' | 'ask' // 会议检测默认行为，默认 ask（每次询问）
   recordingPaused: boolean // 手动暂停采集（托盘勾选），暂停期间不记录任何活动
@@ -1093,8 +1097,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onerEndpoint: '',
   onerToken: '',
   onerAutoSyncMin: 0,
+  nodeLanEnabled: false,
   wsEnabled: true,
   wsPort: 18765,
+  wsToken: '',
   stateSnapshot: true,
   meetingMode: 'ask',
   recordingPaused: false,

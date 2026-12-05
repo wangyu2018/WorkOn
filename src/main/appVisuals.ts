@@ -81,8 +81,12 @@ function dominantColor(img: Electron.NativeImage): string {
 /** mac 图标：经 tools/wininfo-mac icon 子命令（NSWorkspace），二进制不存在返回 null */
 function macFileIcon(filePath: string): Promise<string | null> {
   return new Promise((resolve) => {
-    const bin = path.join(process.cwd(), 'tools', 'wininfo-mac')
-    if (!fs.existsSync(bin)) return resolve(null)
+    const candidates = [
+      path.join(process.cwd(), 'tools', 'wininfo-mac'),
+      path.join(process.resourcesPath ?? '', 'tools', 'wininfo-mac')
+    ]
+    const bin = candidates.find((p) => fs.existsSync(p))
+    if (!bin) return resolve(null)
     execFile(bin, ['icon', filePath], { timeout: 10_000, maxBuffer: 1024 * 1024 }, (err: Error | null, stdout: string) => {
       if (err) return resolve(null)
       try {

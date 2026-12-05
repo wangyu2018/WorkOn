@@ -2,7 +2,7 @@
  * 流程图 / 思维导图的纯数据与 SVG 渲染（无 React 依赖）
  * 用于：应用内 FlowMap / WorkflowView 导出 / 交付物 flow block。
  */
-import { escapeXml, VIZ_COLORS } from './svg'
+import { escapeXml, safeColor, VIZ_COLORS } from './svg'
 
 export interface FlowNode {
   id: string
@@ -100,7 +100,9 @@ export function layoutFlow(block: FlowBlock): FlowLayout {
 /** SVG 流程图：圆角节点 + 折线箭头 + 可选边标签 */
 export function renderFlow(block: FlowBlock, opts: { colors?: string[]; fg?: string; muted?: string } = {}): string {
   const layout = layoutFlow(block)
-  const colors = opts.colors ?? VIZ_COLORS
+  const colors = (opts.colors ?? VIZ_COLORS).map((c) => safeColor(c))
+  const fg = safeColor(opts.fg, '#E2E8F0')
+  const muted = safeColor(opts.muted, '#64748B')
   const kindColor = (kind?: string): string => {
     if (kind === 'trigger') return colors[3]
     if (kind === 'action') return colors[0]
@@ -110,15 +112,15 @@ export function renderFlow(block: FlowBlock, opts: { colors?: string[]; fg?: str
   }
   const defs =
     `<defs><marker id="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
-    `<path d="M 0 0 L 10 5 L 0 10 z" fill="${opts.muted ?? '#64748B'}" /></marker></defs>`
+    `<path d="M 0 0 L 10 5 L 0 10 z" fill="${muted}" /></marker></defs>`
   const links = layout.links
     .map((l) => {
       const mx = (l.x1 + l.x2) / 2
       const path = `M ${l.x1} ${l.y1} C ${mx} ${l.y1}, ${mx} ${l.y2}, ${l.x2} ${l.y2}`
       const label = l.label
-        ? `<text x="${mx}" y="${(l.y1 + l.y2) / 2 - 5}" text-anchor="middle" font-size="9" fill="${opts.muted ?? '#64748B'}">${escapeXml(l.label)}</text>`
+        ? `<text x="${mx}" y="${(l.y1 + l.y2) / 2 - 5}" text-anchor="middle" font-size="9" fill="${muted}">${escapeXml(l.label)}</text>`
         : ''
-      return `<path d="${path}" fill="none" stroke="${opts.muted ?? '#64748B'}" stroke-width="1.4" marker-end="url(#wf-arrow)" opacity="0.8" />${label}`
+      return `<path d="${path}" fill="none" stroke="${muted}" stroke-width="1.4" marker-end="url(#wf-arrow)" opacity="0.8" />${label}`
     })
     .join('')
   const boxes = layout.boxes
@@ -126,7 +128,7 @@ export function renderFlow(block: FlowBlock, opts: { colors?: string[]; fg?: str
       const color = kindColor(b.kind)
       return (
         `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="9" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-opacity="0.75" />` +
-        `<text x="${b.x + b.w / 2}" y="${b.y + b.h / 2 + 4}" text-anchor="middle" font-size="11" fill="${opts.fg ?? '#E2E8F0'}">${escapeXml(b.label.slice(0, 18))}</text>`
+        `<text x="${b.x + b.w / 2}" y="${b.y + b.h / 2 + 4}" text-anchor="middle" font-size="11" fill="${fg}">${escapeXml(b.label.slice(0, 18))}</text>`
       )
     })
     .join('')

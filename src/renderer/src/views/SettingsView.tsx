@@ -349,6 +349,7 @@ export default function SettingsView() {
   /** 节点模式（P0）：已配对的外部电脑 + 当前配对码 */
   const [nodes, setNodes] = useState<RemoteNodeInfo[]>([])
   const [pairing, setPairing] = useState<{ code: string; expiresAt: number; port: number; addresses: string[] } | null>(null)
+  const [integrationTokenCopied, setIntegrationTokenCopied] = useState(false)
 
   useEffect(() => {
     void window.api?.listNodes?.().then((x) => setNodes((x as RemoteNodeInfo[]) ?? []))
@@ -946,10 +947,28 @@ export default function SettingsView() {
         enabled={settings.wsEnabled}
         onToggle={(v) => p({ wsEnabled: v })}
       >
-        <Row label="WS 端口" desc="监听 127.0.0.1，对外广播实时桌面状态">
+        <Row label="WS 端口" desc="仅监听 127.0.0.1；连接必须携带下方访问令牌，桌面状态含窗口标题，请只接入可信工具">
           <NumberSetting value={settings.wsPort} min={1024} max={65535} onCommit={(v) => p({ wsPort: v })} />
         </Row>
-        <Row label="写 state.json 快照" desc="供外部程序（如桌搭）读取">
+        <Row label="访问令牌" desc={`连接地址：ws://127.0.0.1:${settings.wsPort}?token=<令牌>（也支持 Authorization: Bearer）`}>
+          <div className="flex items-center gap-1.5">
+            <code className="max-w-[180px] truncate rounded bg-black/25 px-2 py-1 text-2xs text-slate-400" title={settings.wsToken}>
+              {settings.wsToken || '未生成'}
+            </code>
+            <button
+              className="glass-btn !px-2.5 !py-1 !text-xs"
+              onClick={() => {
+                void window.api?.writeClipboard?.(settings.wsToken).then(() => {
+                  setIntegrationTokenCopied(true)
+                  window.setTimeout(() => setIntegrationTokenCopied(false), 1500)
+                })
+              }}
+            >
+              {integrationTokenCopied ? '已复制' : '复制'}
+            </button>
+          </div>
+        </Row>
+        <Row label="写 state.json 快照" desc="供外部程序（如桌搭）读取；关闭后不再更新快照文件">
           <Toggle checked={settings.stateSnapshot} onChange={(v) => p({ stateSnapshot: v })} />
         </Row>
       </IntegrationSection>
@@ -957,12 +976,15 @@ export default function SettingsView() {
       {/* 10. 系统 */}
       {/* 节点模式（P0）：外部电脑接入 */}
       <Section title="外部节点" icon="monitor">
-        <Row label="接入另一台电脑" desc="在另一台电脑运行 WorkOn 节点，用配对码出站连回本机。P0 只读：系统信息 / 列目录。">
+        <Row label="允许局域网接入" desc="关闭时仅本机可连接（适合 SSH 隧道）；开启后同一网段的电脑可用配对码接入。公共网络请勿开启。">
+          <Toggle checked={settings.nodeLanEnabled} onChange={(v) => p({ nodeLanEnabled: v })} />
+        </Row>
+        <Row label="接入另一台电脑" desc="在另一台电脑运行 WorkOn 节点，用配对码出站连回本机。新节点默认只读，执行权限需手动授予。">
           <button
             className="glass-btn primary !px-3 !py-1 !text-xs"
             onClick={() => void window.api?.createNodePairing?.().then((x) => setPairing(x as typeof pairing))}
           >
-            {pairing ? `配对码 ${pairing.code}` : '生成配对码'}
+            {pairing ? `重新生成配对码` : '生成配对码'}
           </button>
         </Row>
         {pairing ? (
@@ -973,9 +995,13 @@ export default function SettingsView() {
               node tools/workon-node/index.js --server ws://
               {pairing.addresses.find((a) => a !== '127.0.0.1') ?? '127.0.0.1'}:{pairing.port} --code {pairing.code}
             </code>
-            {pairing.addresses.length > 2 ? (
-              <div className="mt-1 text-slate-600">本机地址：{pairing.addresses.join(' / ')}（选与节点同网段的）</div>
-            ) : null}
+              {(pairing.addresses.length > 2 || !settings.nodeLanEnabled) ? (
+                <div className="mt-1 text-slate-600">
+                  {settings.nodeLanEnabled
+                    ? `本机地址：${pairing.addresses.join(' / ')}（选与节点同网段的）`
+                    : '当前仅监听 127.0.0.1；跨电脑直连前请先开启“允许局域网接入”，或使用 SSH 隧道转发。'}
+                </div>
+              ) : null}
           </div>
         ) : null}
         {nodes.length === 0 ? (
@@ -985,11 +1011,23 @@ export default function SettingsView() {
             <Row
               key={n.id}
               label={`${n.label}${n.online ? ' · 在线' : ' · 离线'}`}
-              desc={`${n.os}/${n.arch} · 授权只读 · 最近心跳 ${new Date(n.lastSeen).toLocaleString()}`}
+              desc={`${n.os}/${n.arch} · 当前授权：${n.authLevel === 'exec' ? '执行作业（高风险）' : n.authLevel === 'write' ? '读写文件' : '只读'} · 最近心跳 ${new Date(n.lastSeen).toLocaleString()}`}
             >
-              <button className="glass-btn danger !px-2.5 !py-1 !text-xs" onClick={() => void window.api?.revokeNode?.(n.id)}>
-                移除
-              </button>
+              <div className="flex items-center gap-1.5">
+                <select
+                  className="glass-input !w-auto !px-2 !py-1 !text-xs"
+                  value={n.authLevel}
+                  title="执行权限允许该节点接收并运行作业，请仅授予可信设备"
+                  onChange={(e) => void window.api?.setNodeAuthLevel?.(n.id, e.target.value as 'read' | 'write' | 'exec')}
+                >
+                  <option value="read">只读</option>
+                  <option value="write">读写</option>
+                  <option value="exec">执行作业</option>
+                </select>
+                <button className="glass-btn danger !px-2.5 !py-1 !text-xs" onClick={() => void window.api?.revokeNode?.(n.id)}>
+                  移除
+                </button>
+              </div>
             </Row>
           ))
         )}

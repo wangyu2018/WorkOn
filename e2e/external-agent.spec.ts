@@ -14,7 +14,7 @@ test.describe.configure({ mode: 'serial' })
 
 let browser: Browser
 let page: Page
-let server: http.Server
+let server: http.Server | undefined
 let endpoint = ''
 let probePath = ''
 let agentId = ''
@@ -32,7 +32,7 @@ test.beforeAll(async () => {
   page = conn.page
   await waitForApi(page)
 
-  server = http.createServer((req, res) => {
+  const agentServer = http.createServer((req, res) => {
     if (req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/plain' })
       res.end('ok')
@@ -57,8 +57,9 @@ test.beforeAll(async () => {
       res.end(`ECHO${suffix ? `-${suffix}` : ''}:${prompt}`)
     })
   })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const port = (server.address() as AddressInfo).port
+  server = agentServer
+  await new Promise<void>((resolve) => agentServer.listen(0, '127.0.0.1', resolve))
+  const port = (agentServer.address() as AddressInfo).port
   endpoint = `http://127.0.0.1:${port}/run`
   probePath = `http://127.0.0.1:${port}/health`
 
@@ -100,22 +101,25 @@ test.beforeAll(async () => {
 })
 
 test.afterEach(async () => {
+  if (!page) return
   for (const id of workflowIds) await appApi.workflowRemove(page, id).catch(() => undefined)
   cleanupWorkflowRuns(workflowIds)
   workflowIds.clear()
 })
 
 test.afterAll(async () => {
-  await page.keyboard.press('Escape').catch(() => undefined)
-  await appApi.removeAgent(page, agentId).catch(() => undefined)
-  await appApi.removeAgent(page, agentIdA).catch(() => undefined)
-  await appApi.removeAgent(page, agentIdB).catch(() => undefined)
-  const runsAfterRemove = await appApi.listAgentRuns(page, agentId).catch(() => [])
-  expect(runsAfterRemove).toHaveLength(0)
-  const close = page.getByTitle('关闭浮窗')
-  if (await close.count()) await close.first().click()
-  await new Promise<void>((resolve) => server.close(() => resolve()))
-  await browser.close().catch(() => undefined)
+  if (page) {
+    await page.keyboard.press('Escape').catch(() => undefined)
+    await appApi.removeAgent(page, agentId).catch(() => undefined)
+    await appApi.removeAgent(page, agentIdA).catch(() => undefined)
+    await appApi.removeAgent(page, agentIdB).catch(() => undefined)
+    const runsAfterRemove = await appApi.listAgentRuns(page, agentId).catch(() => [])
+    expect(runsAfterRemove).toHaveLength(0)
+    const close = page.getByTitle('关闭浮窗')
+    if (await close.count()) await close.first().click()
+  }
+  if (server) await new Promise<void>((resolve) => server?.close(() => resolve()))
+  await browser?.close().catch(() => undefined)
 })
 
 test('C8-01 外部 Agent 收到的输入与返回的输出一致', async () => {

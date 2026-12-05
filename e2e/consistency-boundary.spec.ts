@@ -30,11 +30,16 @@ test.beforeAll(async () => {
 })
 
 test.afterEach(async () => {
+  if (!page) return
   await cleanupScenarioData(page, extraPlanIds)
   extraPlanIds.clear()
 })
 
 test.afterAll(async () => {
+  if (!page) {
+    await browser?.close().catch(() => undefined)
+    return
+  }
   await cleanupScenarioData(page, extraPlanIds).catch(() => undefined)
   const restore = page.getByTitle('还原浮窗')
   if (await restore.count()) await restore.first().click()

@@ -316,7 +316,53 @@ function guardExternalProtocols(ses: Session): void {
     callback(/^https?:\/\//i.test(url) || /^mailto:/i.test(url))
   })
 }
-app.on('session-created', guardExternalProtocols)
+
+/**
+ * 只给 WorkOn 自有渲染页注入 CSP；内嵌第三方网站保持原站策略。
+ * 生产环境禁止 unsafe-eval；开发环境仅允许 Vite/React 刷新所需的 eval 与本地 WS。
+ */
+function installWorkOnCsp(ses: Session): void {
+  const isDev = !!process.env.ELECTRON_RENDERER_URL
+  const devConnect = isDev ? ' ws://localhost:* ws://127.0.0.1:*' : ''
+  // wasm-unsafe-eval 仅允许 WebAssembly 编译（桌宠 Draco / MediaPipe），不等同于 JS eval。
+  const scriptSrc = isDev
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'"
+    : "script-src 'self' 'wasm-unsafe-eval'"
+  const csp = [
+    "default-src 'self'",
+    scriptSrc,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: file: https: http:",
+    "font-src 'self' data:",
+    `connect-src 'self' blob: data: https: http:${devConnect}`,
+    "worker-src 'self' blob:",
+    "media-src 'self' blob: data: https: http:",
+    "frame-src 'self' https: http:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https: http:",
+    "frame-ancestors 'self'"
+  ].join('; ')
+
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    const url = details.url || ''
+    const ownDev = isDev && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(url)
+    const ownFile = url.startsWith('file://') && /[\\/]out[\\/]renderer[\\/]/.test(url)
+    if (!ownDev && !ownFile) {
+      callback({ responseHeaders: details.responseHeaders })
+      return
+    }
+    const headers = { ...(details.responseHeaders ?? {}) }
+    delete headers['Content-Security-Policy']
+    delete headers['content-security-policy']
+    headers['Content-Security-Policy'] = [csp]
+    callback({ responseHeaders: headers })
+  })
+}
+app.on('session-created', (ses) => {
+  guardExternalProtocols(ses)
+  installWorkOnCsp(ses)
+})
 
 // 内嵌页/主窗兜底：非 web 协议一律不导航（渲染层若被页面触发 bitbrowser:// 之类也不会打到系统）
 app.on('web-contents-created', (_e, contents) => {
@@ -344,6 +390,7 @@ if (!gotSingleInstanceLock) {
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return
   guardExternalProtocols(session.defaultSession)
+  installWorkOnCsp(session.defaultSession)
 
   // macOS 开发态 Dock 图标（打包后由 icns 接管）
   if (process.platform === 'darwin') {

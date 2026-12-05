@@ -2,6 +2,47 @@
 
 > Agent 自动维护。只保留最新 10 条。状态：`待开始` | `进行中` | `部分完成` | `已完成` | `已取消`
 
+## REQ-20261205-14 · 2026-12-05
+
+**原话**：loop下项目问题
+
+**状态**：`部分完成（体检发现项已全部修复并回归；165 场景全量验收、A→B→C 全链与 Windows 构建仍未做）`
+
+**处理**
+
+- [x] 仓库：体检时 HEAD `0b1e98b`，与 `gitee/main` 同步；本轮共修改 18 个文件，提交并推送 `origin/main`
+- [x] 质量门：`npm run typecheck`、`npm run typecheck:e2e`、`npm run build` 均通过
+- [x] E2E：先起 `npm run dev:debug`（9333）后全量跑通，**20 通过 / 1 跳过**（C5-02 因当日已有真实计划主动跳过）；首轮 3 失败均为 9333 未启动导致，非断言失败；测试后无 `SCENARIO-E2E-` 残留
+- [x] 依赖：`npm audit --omit=dev` 共 12 项（high 5 / moderate 7 / critical 0）；`ws 8.21.1`、`sharp 0.35.3` 可升补丁修复，`brace-expansion`、`rimraf` 为传递依赖；`pptxgenjs → image-size` 与 `exceljs → archiver/glob/uuid` 链需单独评估，勿直接照 `npm audit fix --force` 降级
+- [x] 发现高优打包缺口：`package.json build.files` 未包含 `tools/`、`browser-extension/`，现有 app.asar 内确认无这两个目录；打包版 mac 窗口采集器与 Chrome 扩展目录会缺失（`tools/wininfo-mac` 仅存在于开发仓库），`ml/` 同样未打入（已知，Jev 走规则降级）
+- [x] 发现负载采样缺陷：`loadGuard.ts` 用 `os.freemem()`，macOS 只统计完全空闲页；实测 16GB 中 free 仅 0.09GB（99%），但系统内存压力正常、可回收内存充足，导致进档后满足不了 `mem≤75%` 的出档条件，可能长期降频。应改用内存压力 / inactive+purgeable 可回收口径
+- [x] 发现 SVG 属性注入面：A2UI `points[].color` 仅截断长度，`svg.ts` 直接插入 `fill="${color}"`；该 HTML 经 `dangerouslySetInnerHTML` 渲染。需对 color 做颜色白名单（如 `^#[0-9a-fA-F]{3,8}$` / 预设色板），不能依赖模型自觉
+- [x] 节点服务：`nodes.ts` 监听 `0.0.0.0:18792`；重连 `auth` 时可凭自报 `job.run` 把已有节点提升为 `exec`，且 `response` 消息未校验来源 nodeId 与 pending 调用归属。建议默认仅回环/显式开启局域网，授权级别以首次配对记录为准，调用与连接绑定
+- [x] 集成 WS：`127.0.0.1:18765` 无 Origin/Token 校验，广播含窗口标题、OCR/UIA 上下文，且允许任意本机连接写入 memo；`startIntegration` 重复重启时未移除旧 `bus.on('desktop-state')` 监听，设置页改端口会累积监听器、造成重复广播
+- [x] 其他：渲染层无 CSP（开发控制台 Electron 安全警告，打包后不显示但风险仍在）；18765 被本机 `CodaBridge`（PID 78002）占用时仅打印一次 EADDRINUSE，无 UI 提示/重试；E2E `afterAll` 在连接失败、`page` 未赋值时会二次抛错，需空值保护
+- [x] 修复打包资源：顶层 `extraResources` 打入 `browser-extension`，`mac.extraResources` 打入 `tools/wininfo-mac`；`appVisuals.macFileIcon` 依次查找开发目录与 `process.resourcesPath/tools`
+- [x] 修复 mac 内存采样：`memory_pressure` 的 System-wide free percentage 换算压力值，首次返回前不采用 `os.freemem` 虚高值；`getLoadStatus` 返回 `memorySource`
+- [x] 修复 SVG 注入：新增 `safeColor`，仅接受 `#RGB/#RGBA/#RRGGBB/#RRGGBBAA`，图表/流程图所有外部颜色统一回退；实测 `red" onload=...`、`url(...)` 均被拒绝
+- [x] 加固节点：默认仅 `127.0.0.1:18792`，设置可显式开局域网；首次配对强制 `read`，新增用户显式 `read/write/exec` 设置；`callNode` 校验权限，响应绑定 nodeId + 原 WebSocket，撤销/重启清理 pending；配对失败 10 分钟 8 次限流；重启等待旧端口释放并复用心跳定时器
+- [x] 加固集成 WS：随机 `wsToken` 迁移生成，支持 `?token=` / Bearer；Origin 白名单 + 握手前拒绝；重启先关旧服务、移除总线监听并用 generation 丢弃过期启动；快照定时器独立于 WS；EADDRINUSE 弹可见提示；memo 限长 4000
+- [x] 新增 CSP：主进程仅对自有页面注入；生产 `script-src 'self' 'wasm-unsafe-eval'`，开发放行 Vite 所需 inline/eval；移除无效 `wasm-src`；第三方内嵌页不覆盖原策略
+- [x] E2E 清理保护：3 个 spec 的 `afterEach/afterAll` 增加 page/server 空值保护；外部 Agent HTTP server 可选并正确关闭
+- [x] 依赖：`ws 8.23.1`、`sharp 0.35.6`；`npm audit fix` 修复 brace-expansion 等；精确 overrides 将 `image-size` 固定 2.0.3、`uuid` 11.1.1、`unzipper` 0.12.5、archiver 链 `glob` 14.0.7，未采用审计建议的 `exceljs 3.4.0` 降级；`npm ci --dry-run` 通过
+- [x] 重新打包：`CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir` 成功；`Contents/Resources/browser-extension/manifest.json` 与 `Contents/Resources/tools/wininfo-mac` 均存在，采集器 `icon` 实测返回 dataUrl，asar 内 glob 14.0.7 / unzipper 0.12.5 / uuid 11.1.1 / image-size 2.0.3
+- [ ] 测试台账原缺口仍在：165 场景中 102 条待验证、外部 Agent A→B→C 全链未测、Windows 构建/签名未做；`ml/` 仍未打入安装包，打包后 Jev 走规则识别
+
+**验证**
+
+- [x] 修复前 E2E：`20 passed (38.7s), 1 skipped`；修复后复测 `20 passed (33.6s), 1 skipped`，SMOKE / C1 / C4 / C5 / WF / C10 / C11 / C6 / C7 / C8 全通过，计划/知识/Agent/盯守/节点 `SCENARIO-E2E-` 残留 0
+- [x] 运行时安全断言 22 项：无/错令牌握手 401、恶意 Origin 携带令牌仍拒绝、正确令牌/Bearer 放行；节点默认 read、越权写入拒绝且不落盘、跨节点同 ID 伪造响应无效
+- [x] 节点重启回归：连续 3 次开/关局域网后 `0.0.0.0 ↔ 127.0.0.1` 均正常监听，仍可完成配对；探针节点与设置已恢复/清理
+- [x] Office 兼容性 smoke：xlsx buffer 写入/读回、WorkbookWriter 流式写入、WorkbookReader（unzipper 0.12）、archiver glob（glob 14）、pptx 44KB zip、docx 均通过
+- [x] 打包冒烟：隔离 `--user-data-dir` 启动 9446，主窗 `window.api` 正常、生产 CSP 为 `script-src 'self' 'wasm-unsafe-eval'`、无 console error、扩展 IPC 指向 Resources 且 manifest 存在；测试目录已删
+- [x] 依赖审计：生产 12 → 2（high 5 → 0；剩余 glob/rimraf 实际只在开发/Windows 打包树，`npm ls --omit=dev glob@7` 为空，需后续清理审计计数）；全量审计仍有 Electron/Vite 等开发依赖大版本升级项，未在本轮跨大版本改动
+- [x] 修复前证据：旧 `app.asar` 无 `/tools`、`/browser-extension`；`os.freemem()` 0.09GB / 99%，而 `memory_pressure` 空闲 55%
+
+---
+
 ## REQ-20261124-13 · 2026-11-24
 
 **原话**：workon一直要打开未设定用来打开URL bitbroeser://cc 的应用程序吗 一直弹窗
@@ -279,45 +320,3 @@
 - [x] C8-01 实测：回声 Agent 收到的 prompt 与发送逐字一致，`agent-runs` 记录 input/output 正确
 - [x] C8-02 实测：Agent 页「记录」弹层显示 2 条调用，输入/输出与 API 返回一致
 - [x] 测试后清理：计划 12 条、知识 0 条、`agent-runs.json` 为 `[]`、无测试 Agent 残留
-
----
-
-## REQ-20261120-04 · 2026-11-20
-
-**原话**：分享抖音「让 AI 测试网站」的 skill 视频；确认「给 WorkOn 配自测能力（推荐）」
-
-**状态**：`已完成`
-
-**处理**
-
-- [x] 引入 `@playwright/test`，通过 CDP 连接运行中的 WorkOn，不另起浏览器、不 mock IPC
-- [x] 新增 `dev:debug`（`REMOTE_DEBUGGING_PORT=9333`）、`test:e2e`、`typecheck:e2e` 脚本
-- [x] 新增 `playwright.config.ts`、`tsconfig.e2e.json`、`e2e/helpers.ts`、`e2e/closed-loop.spec.ts`
-- [x] 5 个用例：主导航冒烟、情报→计划、知识→计划并回写 links、今日回顾单项顺延、批量顺延
-- [x] 测试数据统一 `SCENARIO-E2E-` 前缀，`afterEach` 自动清理；C1 按创建前 id 集合精确回收
-- [x] 批量顺延前检查当日真实计划，有则跳过，避免影响用户数据
-- [x] `docs/SCENARIO-TESTS-v2.md` 增加第 7 节自动化执行与场景映射
-- [x] `test-results/`、`playwright-report/` 加入 `.gitignore`
-
-**验证**
-
-- [x] `npm run typecheck:e2e` 通过
-- [x] `npm run test:e2e`：5/5 通过（10.4s）
-- [x] 测试后数据：计划 12 条、知识 0 条、`SCENARIO-E2E-` 残留 0、情报来源计划 0
-- [x] 成功截图与失败 trace 落在 `test-results/e2e/`；页面浮窗已关闭
-
----
-
-## REQ-20261120-03 · 2026-11-20
-
-**原话**：然后你直接给我出一个 角色 然后需求，处理过程 截图，业务流程截图，还有处理结果结构化的截图，，然后增加至少 100个场景
-
-**状态**：`已完成`
-
-**处理**
-
-- [x] 角色与需求：林一 · 多项目产品经理；需求=调研结论转今日计划、回顾时把未完成顺延到明天
-- [x] 处理过程截图 9 张：知识沉淀 → 转为今日计划 → 计划页来源「知识」→ 回顾未完成 → 顺延确认 → 已顺延 → 次日副本
-- [x] 业务流程截图：知识 → 计划 → 回顾 → 次日 六步主链路 + 情报 / 工作流 / 问答 / 本周四条旁路
-- [x] 处理结果结构化截图：知识 `links`、今日 3 条 `delayed`、明日 3 条 `planned`、备注与 6 项校验
-- [x] 演示报告：`docs/art/p1-demo/DEMO-REPORT.html`

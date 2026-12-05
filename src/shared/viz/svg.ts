@@ -42,6 +42,17 @@ export function escapeXml(s: string): string {
   })
 }
 
+/**
+ * 颜色会直接进入 SVG fill/stroke 属性，不能只做 XML 转义：
+ * 像 `red" onload="...` 这类值虽会转义引号，但仍应限定为安全色值。
+ * 仅接受预设色板、#RGB/#RGBA/#RRGGBB/#RRGGBBAA；其他值回退到默认色。
+ */
+export function safeColor(value: unknown, fallback = '#22D3EE'): string {
+  const s = String(value ?? '').trim()
+  if (/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s)) return s
+  return fallback
+}
+
 export function formatValue(n: number, fmt?: (n: number) => string): string {
   if (fmt) return fmt(n)
   if (!Number.isFinite(n)) return '0'
@@ -74,7 +85,7 @@ export function donut(data: VizPoint[], opts: VizOptions = {}): string {
   const arcs = data
     .map((d, i) => {
       const frac = Math.max(0, d.value) / total
-      const color = d.color ?? (opts.colors ?? VIZ_COLORS)[i % (opts.colors ?? VIZ_COLORS).length]
+      const color = safeColor(d.color ?? (opts.colors ?? VIZ_COLORS)[i % (opts.colors ?? VIZ_COLORS).length])
       const el =
         `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" ` +
         `stroke-dasharray="${Math.max(0, frac * C - 1.5)} ${C}" stroke-dashoffset="${-acc * C}" ` +
@@ -85,8 +96,8 @@ export function donut(data: VizPoint[], opts: VizOptions = {}): string {
     .join('')
   const center =
     `<text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="${Math.round(r * 0.5)}" font-weight="600" ` +
-    `fill="${opts.fg ?? '#E2E8F0'}">${escapeXml(formatValue(total, opts.valueFormat))}</text>` +
-    `<text x="${cx}" y="${cy + r * 0.42}" text-anchor="middle" font-size="10" fill="${opts.muted ?? '#64748B'}">合计</text>`
+    `fill="${safeColor(opts.fg, '#E2E8F0')}">${escapeXml(formatValue(total, opts.valueFormat))}</text>` +
+    `<text x="${cx}" y="${cy + r * 0.42}" text-anchor="middle" font-size="10" fill="${safeColor(opts.muted, '#64748B')}">合计</text>`
   return svgWrap(w, h, `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,0.12)" stroke-width="${sw}" />${arcs}${center}`, opts.caption)
 }
 
@@ -103,12 +114,12 @@ export function bars(data: VizPoint[], opts: VizOptions = {}): string {
   const body = data
     .map((d, i) => {
       const y = padTop + i * rowH
-      const color = d.color ?? (opts.colors ?? VIZ_COLORS)[i % (opts.colors ?? VIZ_COLORS).length]
+      const color = safeColor(d.color ?? (opts.colors ?? VIZ_COLORS)[i % (opts.colors ?? VIZ_COLORS).length])
       const len = Math.max(2, (Math.abs(d.value) / max) * bw)
       return (
-        `<text x="${labelW - 6}" y="${y + rowH / 2 + 3.5}" text-anchor="end" font-size="10" fill="${opts.muted ?? '#94A3B8'}">${escapeXml(d.label)}</text>` +
+        `<text x="${labelW - 6}" y="${y + rowH / 2 + 3.5}" text-anchor="end" font-size="10" fill="${safeColor(opts.muted, '#94A3B8')}">${escapeXml(d.label)}</text>` +
         `<rect x="${labelW}" y="${y + 5}" width="${len}" height="${rowH - 10}" rx="4" fill="${color}" opacity="0.9" />` +
-        `<text x="${labelW + len + 6}" y="${y + rowH / 2 + 3.5}" font-size="10" fill="${opts.fg ?? '#E2E8F0'}">${escapeXml(formatValue(d.value, opts.valueFormat))}</text>`
+        `<text x="${labelW + len + 6}" y="${y + rowH / 2 + 3.5}" font-size="10" fill="${safeColor(opts.fg, '#E2E8F0')}">${escapeXml(formatValue(d.value, opts.valueFormat))}</text>`
       )
     })
     .join('')
@@ -134,14 +145,14 @@ export function line(data: VizPoint[], opts: VizOptions = {}): string {
   const area = data.length
     ? `${padL},${padT + innerH} ${pts} ${padL + innerW},${padT + innerH}`
     : ''
-  const color = (opts.colors ?? VIZ_COLORS)[0]
+  const color = safeColor(opts.colors?.[0] ?? VIZ_COLORS[0])
   const dots = data
     .map((d, i) => `<circle cx="${x(i)}" cy="${y(d.value)}" r="2.6" fill="${color}" />`)
     .join('')
   const labels = data
     .map((d, i) =>
       i % Math.max(1, Math.ceil(data.length / 6)) === 0
-        ? `<text x="${x(i)}" y="${h - (opts.caption ? 18 : 6)}" text-anchor="middle" font-size="9" fill="${opts.muted ?? '#64748B'}">${escapeXml(d.label)}</text>`
+        ? `<text x="${x(i)}" y="${h - (opts.caption ? 18 : 6)}" text-anchor="middle" font-size="9" fill="${safeColor(opts.muted, '#64748B')}">${escapeXml(d.label)}</text>`
         : ''
     )
     .join('')
@@ -167,7 +178,7 @@ export function sparkline(data: number[], opts: VizOptions = {}): string {
       return `${x.toFixed(1)},${y.toFixed(1)}`
     })
     .join(' ')
-  const color = (opts.colors ?? VIZ_COLORS)[0]
+  const color = safeColor(opts.colors?.[0] ?? VIZ_COLORS[0])
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" style="display:block"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" /></svg>`
 }
 
@@ -182,7 +193,7 @@ export function heatmap(matrix: number[][], opts: VizOptions & { rowLabels?: str
   const w = opts.width ?? padL + cols * (cell + gap) + 4
   const h = opts.height ?? padT + rows * (cell + gap) + 4
   const max = opts.max ?? Math.max(1, ...matrix.flat())
-  const base = (opts.colors ?? VIZ_COLORS)[0]
+  const base = safeColor((opts.colors ?? VIZ_COLORS)[0])
   const cells = matrix
     .map((row, ri) =>
       row
@@ -198,13 +209,13 @@ export function heatmap(matrix: number[][], opts: VizOptions & { rowLabels?: str
   const rowText = (opts.rowLabels ?? [])
     .map(
       (l, i) =>
-        `<text x="${padL - 4}" y="${padT + i * (cell + gap) + cell / 2 + 3}" text-anchor="end" font-size="9" fill="${opts.muted ?? '#94A3B8'}">${escapeXml(l)}</text>`
+        `<text x="${padL - 4}" y="${padT + i * (cell + gap) + cell / 2 + 3}" text-anchor="end" font-size="9" fill="${safeColor(opts.muted, '#94A3B8')}">${escapeXml(l)}</text>`
     )
     .join('')
   const colText = (opts.colLabels ?? [])
     .map(
       (l, i) =>
-        `<text x="${padL + i * (cell + gap) + cell / 2}" y="${padT - 4}" text-anchor="middle" font-size="9" fill="${opts.muted ?? '#94A3B8'}">${escapeXml(l)}</text>`
+        `<text x="${padL + i * (cell + gap) + cell / 2}" y="${padT - 4}" text-anchor="middle" font-size="9" fill="${safeColor(opts.muted, '#94A3B8')}">${escapeXml(l)}</text>`
     )
     .join('')
   return svgWrap(w, h, `${cells}${rowText}${colText}`, opts.caption)
@@ -222,7 +233,7 @@ export function funnel(steps: VizPoint[], opts: VizOptions = {}): string {
       const bw = (w - 20) * ratio
       const x = (w - bw) / 2
       const y = 6 + i * rowH
-      const color = s.color ?? (opts.colors ?? VIZ_COLORS)[i % (opts.colors ?? VIZ_COLORS).length]
+      const color = safeColor(s.color ?? (opts.colors ?? VIZ_COLORS)[i % (opts.colors ?? VIZ_COLORS).length])
       return (
         `<rect x="${x}" y="${y}" width="${bw}" height="${rowH - 6}" rx="4" fill="${color}" opacity="0.85" />` +
         `<text x="${w / 2}" y="${y + (rowH - 6) / 2 + 3.5}" text-anchor="middle" font-size="10" fill="#0B1220">${escapeXml(s.label)} ${escapeXml(formatValue(s.value, opts.valueFormat))}</text>`

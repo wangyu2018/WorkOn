@@ -149,7 +149,7 @@ import {
 } from './traceEval'
 import { runSuperAgent } from './superAgent'
 import { shouldUseSuperAgent } from '@shared/superAgent'
-import { createPairing, listNodes, revokeNode, setNodeSink, proposeNodeWrite, commitNodeWrite } from './nodes'
+import { createPairing, listNodes, revokeNode, setNodeAuthLevel, setNodeSink, proposeNodeWrite, commitNodeWrite, restartNodeServer } from './nodes'
 import { listTemplates } from './report/templates'
 import { parseUserTemplate } from './report/templateParser'
 import { search as searchMemory, stats as memoryStats } from './memory'
@@ -211,6 +211,7 @@ export function registerIpc(): void {
   ipcMain.handle('nodes:list', () => listNodes())
   ipcMain.handle('nodes:pairing', () => createPairing())
   ipcMain.handle('nodes:revoke', (_e, id: string) => revokeNode(String(id)))
+  ipcMain.handle('nodes:setAuthLevel', (_e, id: string, level: 'read' | 'write' | 'exec') => setNodeAuthLevel(String(id), level))
   ipcMain.handle('nodes:writePreview', (_e, nodeId: string, filePath: string, content: string) =>
     proposeNodeWrite(String(nodeId), String(filePath), String(content ?? '')))
   ipcMain.handle('nodes:write', (_e, nodeId: string, filePath: string, content: string, confirmed: boolean) =>
@@ -326,7 +327,8 @@ export function registerIpc(): void {
     }
     if (patch.monitorInterval || patch.monitorSmart !== undefined) restartMonitor()
     if (patch.deepMode !== undefined) restartMonitor()
-    if (patch.wsEnabled !== undefined || patch.wsPort) startIntegration()
+    if (patch.wsEnabled !== undefined || patch.wsPort !== undefined || patch.stateSnapshot !== undefined) startIntegration()
+    if (patch.nodeLanEnabled !== undefined) restartNodeServer()
     if (patch.onerAutoSyncMin !== undefined || patch.onerToken !== undefined || patch.onerEndpoint !== undefined) startOnerAutoSync()
     if (patch.petCharacter) bus.setPet({ characterId: patch.petCharacter })
     if (patch.widgetOpacity !== undefined) applyWidgetOpacity()

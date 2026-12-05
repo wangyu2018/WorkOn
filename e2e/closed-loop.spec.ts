@@ -35,6 +35,7 @@ test.beforeAll(async () => {
 })
 
 test.afterEach(async () => {
+  if (!page) return
   for (const id of watchTaskIds) await appApi.removeWatchTask(page, id).catch(() => undefined)
   for (const id of workflowIds) await appApi.workflowRemove(page, id).catch(() => undefined)
   cleanupWorkflowRuns(workflowIds)
@@ -45,6 +46,10 @@ test.afterEach(async () => {
 })
 
 test.afterAll(async () => {
+  if (!page) {
+    await browser?.close().catch(() => undefined)
+    return
+  }
   await cleanupScenarioData(page, extraPlanIds).catch(() => undefined)
   const restore = page.getByTitle('还原浮窗')
   if (await restore.count()) await restore.first().click()

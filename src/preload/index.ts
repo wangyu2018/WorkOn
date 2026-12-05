@@ -366,6 +366,7 @@ const api = {
   listNodes: () => ipcRenderer.invoke('nodes:list'),
   createNodePairing: () => ipcRenderer.invoke('nodes:pairing'),
   revokeNode: (id: string) => ipcRenderer.invoke('nodes:revoke', id),
+  setNodeAuthLevel: (id: string, level: 'read' | 'write' | 'exec') => ipcRenderer.invoke('nodes:setAuthLevel', id, level),
   onNodesChanged: on<RemoteNodeInfo[]>('nodes:changed'),
   // 事务 / 长任务（个人 Agent）
   getJobSnapshot: () => ipcRenderer.invoke('jobs:snapshot'),

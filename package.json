@@ -24,10 +24,22 @@
     "pdf-parse": "^2.4.5",
     "pptxgenjs": "^4.0.1",
     "rapidocrjson": "^0.1.1",
-    "sharp": "^0.35.3",
+    "sharp": "^0.35.6",
     "tesseract.js": "^5.1.1",
     "uiohook-napi": "^1.5.5",
-    "ws": "^8.18.0"
+    "ws": "^8.23.1"
+  },
+  "overrides": {
+    "archiver-utils": {
+      "glob": "^14.0.7"
+    },
+    "unzipper": "^0.12.5",
+    "exceljs": {
+      "uuid": "^11.1.1"
+    },
+    "pptxgenjs": {
+      "image-size": "2.0.3"
+    }
   },
   "devDependencies": {
     "@pixiv/three-vrm": "^3.5.5",
@@ -75,8 +87,20 @@
       "out/main/inputProbeWorker.js",
       "node_modules/node-gyp-build/**"
     ],
+    "extraResources": [
+      {
+        "from": "browser-extension",
+        "to": "browser-extension"
+      }
+    ],
     "mac": {
-      "icon": "assets/icon-1024.png"
+      "icon": "assets/icon-1024.png",
+      "extraResources": [
+        {
+          "from": "tools/wininfo-mac",
+          "to": "tools/wininfo-mac"
+        }
+      ]
     },
     "win": {
       "target": "nsis",

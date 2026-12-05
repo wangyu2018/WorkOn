@@ -9,6 +9,7 @@
  * - 桌宠降档走 load:eco 广播，由宠物窗口自行处理
  */
 import os from 'os'
+import { execFile } from 'child_process'
 import { BrowserWindow } from 'electron'
 import { getSettings } from './settings'
 import { stopOcr, startOcr } from './ocrWorker'
@@ -40,6 +41,26 @@ let pressureSinceTs = Date.now()
 let highStreak = 0
 let lowStreak = 0
 let timer: ReturnType<typeof setInterval> | null = null
+let memPressurePercent: number | null = null
+let memProbeInFlight = false
+
+/**
+ * macOS 的 os.freemem() 只统计完全空闲页（通常只有几十 MB），不能代表可回收内存。
+ * memory_pressure 输出的 System-wide memory free percentage 已扣除压缩/可回收压力，
+ * 用它作为内存水位；其他平台仍使用 totalmem-freemem。
+ */
+function refreshMacMemoryPressure(): void {
+  if (process.platform !== 'darwin' || memProbeInFlight) return
+  memProbeInFlight = true
+  execFile('/usr/bin/memory_pressure', { timeout: 4000 }, (err, stdout) => {
+    memProbeInFlight = false
+    if (err) return
+    const m = String(stdout).match(/System-wide memory free percentage:\s*(\d+)%/i)
+    if (!m) return
+    const free = Math.max(0, Math.min(100, Number(m[1])))
+    memPressurePercent = 100 - free
+  })
+}
 
 function sampleOnce(): void {
   const now = os.cpus()
@@ -54,7 +75,13 @@ function sampleOnce(): void {
   }
   lastCpus = now
   cpuPercent = total > 0 ? Math.max(0, Math.min(100, Math.round(100 - (idle / total) * 100))) : 0
-  memPercent = Math.round(((os.totalmem() - os.freemem()) / os.totalmem()) * 100)
+  if (process.platform === 'darwin') {
+    refreshMacMemoryPressure()
+    // memory_pressure 首次返回前不采用 os.freemem 的虚高值，避免启动即误判。
+    memPercent = memPressurePercent ?? 0
+  } else {
+    memPercent = Math.round(((os.totalmem() - os.freemem()) / os.totalmem()) * 100)
+  }
 
   const hot = cpuPercent >= CPU_HIGH || memPercent >= MEM_HIGH
   const cool = cpuPercent <= CPU_LOW && memPercent <= MEM_LOW
@@ -99,13 +126,14 @@ function apply(): void {
   console.log(`[load] 忙时轻档：${engaged ? '省力中（CPU ' + cpuPercent + '% · 内存 ' + memPercent + '%）' : '已恢复正常节奏（CPU ' + cpuPercent + '% · 内存 ' + memPercent + '%）'}`)
 }
 
-export function getLoadStatus(): LoadStatus {
+export function getLoadStatus(): LoadStatus & { memorySource?: string } {
   return {
     cpuPercent,
     memPercent,
     pressure,
     sinceTs: pressureSinceTs,
-    enabled: getSettings().loadGuardEnabled !== false
+    enabled: getSettings().loadGuardEnabled !== false,
+    memorySource: process.platform === 'darwin' ? 'memory_pressure' : 'os.freemem'
   }
 }
 
