@@ -63,6 +63,10 @@ import { WORK_LIKE_STATES } from '@shared/stateMeta'
 import { dateKey, buildMergedTrail } from '@shared/trail'
 import { genId } from '@shared/types'
 
+// 供 Agent cwd 安全校验识别应用自己的 Job 工作区（尤其是 HOME 外的隔离测试 userData）。
+// 必须在任何 Agent 派发前设置；safeCwd 只额外放行该 userData 下的 job-workspaces。
+process.env.WORKON_USER_DATA_DIR = app.getPath('userData')
+
 let quitting = false
 /** 应用启动时间戳（用于周末建议"开机后 1 小时内"判断） */
 const appStartTs = Date.now()

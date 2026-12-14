@@ -14,9 +14,14 @@ import {
   listCommitments,
   listJobs,
   patchCommitment,
-  updateJob
+  updateJob,
+  prepareStepRetry,
+  appendJobEvent,
+  commitJobUpdate
 } from './jobStore'
 import { cancelJobLocally, executeJobLocally, approveJobLocally } from './jobExecutor'
+import { configureJobAgentDispatcher } from './jobAgentRunner'
+import { dispatchAgentDetailed, resolveDefaultAgentId } from './agents'
 import { cancelJobOnNode, listNodes, offerJobToNode } from './nodes'
 import { installJobBridge } from './jobBridge'
 import { sendTo } from './windows'
@@ -118,6 +123,7 @@ function tick(): void {
 }
 
 export function startJobScheduler(): void {
+  configureJobAgentDispatcher(dispatchAgentDetailed, resolveDefaultAgentId)
   installJobBridge()
   if (timer) return
   timer = setInterval(tick, TICK_MS)
@@ -157,11 +163,13 @@ export function runCommitmentNow(commitmentId: string, confirmed = false): JobRe
 export function cancelJob(jobId: string): boolean {
   const job = getJob(jobId)
   if (!job) return false
+  if (['succeeded', 'failed', 'canceled'].includes(job.state)) return false
   if (job.target.kind === 'node' && job.leaseOwner) {
+    const committed = commitJobUpdate(jobId, { state: 'canceled', endedAt: Date.now(), wakeAt: undefined })
+    if (!committed.ok) return false
     cancelJobOnNode(job.target.nodeId, jobId)
-    updateJob(jobId, { state: 'canceled', endedAt: Date.now(), wakeAt: undefined })
-  } else {
-    cancelJobLocally(jobId)
+  } else if (!cancelJobLocally(jobId)) {
+    return false
   }
   notifyChanged(jobId)
   return true
@@ -176,6 +184,30 @@ export async function approveJob(jobId: string): Promise<boolean> {
     updateJob(jobId, { state: 'queued', lastError: undefined })
     dispatch(getJob(jobId) as JobRecord)
   }
+  notifyChanged(jobId)
+  return true
+}
+
+/** 用户明确放弃无法证明结果的 Agent 调用，并只重跑指定步骤。 */
+export async function retryUnknownAgentStep(jobId: string, stepId: string): Promise<boolean> {
+  const job = getJob(jobId)
+  if (!job || job.target.kind !== 'local' || job.state !== 'needs_human') return false
+  const state = job.stepStates[stepId]
+  if (!state || state.needsHumanReason !== 'unknown-agent-result') return false
+  const prepared = prepareStepRetry(jobId, stepId)
+  if (prepared.error) throw new Error(prepared.error)
+  appendJobEvent(jobId, 'log', {
+    level: 'warn',
+    stepId,
+    attempt: prepared.attempt,
+    remainingUnknown: prepared.remainingUnknown,
+    message: prepared.readyToRun
+      ? '用户放弃未知 Agent 结果并请求重跑；旧 Dispatch 的迟到结果将被忽略'
+      : `已放弃当前未知结果；仍有 ${prepared.remainingUnknown} 个未知调用或其他人工步骤，作业保持暂停`
+  })
+  notifyChanged(jobId)
+  // 不是最后一个人工闸门时，executeJobLocally 的 needs_human 守卫也会拒绝启动。
+  if (prepared.readyToRun) await executeJobLocally(jobId, { confirmed: true })
   notifyChanged(jobId)
   return true
 }

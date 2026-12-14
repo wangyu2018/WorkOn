@@ -386,6 +386,8 @@ const api = {
   runCommitment: (id: string, confirmed?: boolean) => ipcRenderer.invoke('jobs:run', id, confirmed),
   cancelJob: (jobId: string) => ipcRenderer.invoke('jobs:cancel', jobId),
   approveJob: (jobId: string) => ipcRenderer.invoke('jobs:approve', jobId),
+  retryUnknownAgentStep: (jobId: string, stepId: string) =>
+    ipcRenderer.invoke('jobs:retryAgentStep', jobId, stepId),
   listJobEvents: (jobId: string, limit?: number) => ipcRenderer.invoke('jobs:events', jobId, limit),
   onJobChanged: on<{ jobId?: string }>('job:changed'),
   // 盯守：多盯点独立增量（不是定时批量）

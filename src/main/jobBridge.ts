@@ -12,7 +12,9 @@ import {
   getJob,
   patchCommitment,
   updateJob,
-  updateStepState
+  updateStepState,
+  commitJobUpdate,
+  haltJobAfterPersistenceFailure
 } from './jobStore'
 import { sendTo } from './windows'
 
@@ -65,16 +67,26 @@ function applyEvent(jobId: string, seq: number | undefined, event: Record<string
     }
   } else if (type === 'done') {
     const result = typeof data.result === 'string' ? data.result : ''
-    updateJob(jobId, { state: 'succeeded', endedAt: ts, result, lastError: undefined })
+    const committed = commitJobUpdate(jobId, { state: 'succeeded', endedAt: ts, result, lastError: undefined })
+    if (!committed.ok) {
+      haltJobAfterPersistenceFailure(jobId, committed.error ?? '云端成功状态落盘失败')
+      changed(jobId)
+      return
+    }
     completeCommitment(job.commitmentId, true, result)
   } else if (type === 'error') {
     const msg = String(data.error ?? '云端执行失败')
     const retry = data.willRetry === true
-    updateJob(jobId, {
+    const committed = commitJobUpdate(jobId, {
       state: retry ? 'queued' : 'failed',
       endedAt: retry ? undefined : ts,
       lastError: msg
     })
+    if (!committed.ok) {
+      haltJobAfterPersistenceFailure(jobId, committed.error ?? '云端失败状态落盘失败')
+      changed(jobId)
+      return
+    }
     if (!retry) completeCommitment(job.commitmentId, false, msg)
   }
   appendJobEvent(jobId, type, { ...data, remoteSeq: seq ?? null })
@@ -89,12 +101,17 @@ function handleResult(msg: Record<string, unknown>): void {
   const state = String(msg.state ?? 'failed') as typeof job.state
   const result = typeof msg.result === 'string' ? msg.result : ''
   const error = typeof msg.error === 'string' ? msg.error : undefined
-  updateJob(jobId, {
+  const committed = commitJobUpdate(jobId, {
     state,
     result: result || job.result,
     lastError: error,
     endedAt: state === 'succeeded' || state === 'failed' || state === 'canceled' ? Date.now() : undefined
   })
+  if (!committed.ok) {
+    haltJobAfterPersistenceFailure(jobId, committed.error ?? '云端终态落盘失败')
+    changed(jobId)
+    return
+  }
   if (state === 'succeeded' || state === 'failed') completeCommitment(job.commitmentId, state === 'succeeded', result || error || '')
   appendJobEvent(jobId, state === 'succeeded' ? 'done' : 'error', { state, result: result.slice(0, 1000), error })
   changed(jobId)

@@ -2,6 +2,81 @@
 
 > Agent 自动维护。只保留最新 10 条。状态：`待开始` | `进行中` | `部分完成` | `已完成` | `已取消`
 
+## REQ-20261208-17 · 2026-12-08
+
+**原话**：可以 干（确认开始实施 Orca 对照后的首个最小闭环）
+
+**状态**：`已完成（R2 独立 Review=pass；改动未 commit / 未 push）`
+
+**处理**
+
+- [x] 实现固定 parallel-workers DAG、计划校验、Agent Dispatch 身份/attempt/幂等键、先落盘后调用与旧数据兼容
+- [x] 实现 ready 批次调度：A/B 并发上限 2、全部批次收尾、成功后汇总真实输出、失败跳过下游、取消与迟到结果隔离
+- [x] 实现独立 attempt 工作区、受限产物预览、cwd/symlink 边界；未知 Dispatch 重启进入 needs_human，支持逐个放弃重跑与取消
+- [x] 接通 IPC/preload 和事务面板：完整 plan 保存、Agent 选择、步骤/Dispatch/run/产物详情、shell 确认及 unknown 恢复；未修改 `App.tsx`
+- [x] 旧步骤缺 agentId 时由独立默认解析器选择已启用且可派发的最近 Agent，不从另一 Worker 借选
+- [x] 规格与交接：`.trae/specs/REQ-20261208-17-parallel-worker-summary/`（spec / tasks / session / review）
+- [x] 修复 R1 全部 actionable finding：prompt 分段预算、审批后下游不提前 skipped、产物 fd 级 TOCTOU、终态落盘失败不报成功、取消终态守卫、onHandle 迟到补取消、危险步骤 ID、Dispatch 身份详情
+
+**验证**
+
+- [x] `npm run test:jobs`：**39/39 通过**（含 6 条 R1 反例 + 3 条 React 详情快照）；`npm run typecheck`、`typecheck:e2e`、`build`、`git diff --check` 通过；`App.tsx` 空 diff
+- [x] 最终构建真实 HTTP 假 Agent + IPC：并行汇总成功、取消无汇总且迟到事件 ignored；真实 UI 保存/运行/刷新详情通过
+- [x] 既有 Playwright（全新隔离档案、真实 1920×1080 窗口）：19 passed / 2 skipped / 0 failed / 18.7s；首启采集授权遮罩选“先不采集”后全通过
+- [x] 真实 IPC/UI：危险步骤 ID 被拒；wait Job 首次取消 true、再次 false，Job=canceled 且无重跑按钮；未使用真实模型或付费 Agent
+- [x] 隔离 userData、临时 Agent/Commitment/Job/工作区及临时测试目录已清理；1180px 下既有回顾窄布局问题另记录，未宣称修复
+- [ ] 独立 Review=pass 后才置为 `已完成`；若 fail，问题进入 tasks.md 并修复复验
+
+---
+
+## REQ-20261208-16 · 2026-12-08
+
+**原话**：对比 Orca 的原子能力，列出 WorkOn 需要补充的具体模块 / 继续
+
+**状态**：`已完成（模块级差距分析与建议，尚未开始编码）`
+
+**处理**
+
+- [x] 浅克隆并核实 `stablyai/orca` `main`（package version 1.4.214）：重点读取 `src/cli/specs/orchestration*.ts`、`src/shared/automation-event-triggers.ts`、`src/shared/automations/automation-definition.ts`、`src/cli/specs/computer.ts`、worktree 创建/移除目录与官方 README
+- [x] 确认 Orca 编排原子模型：Run、Task（支持 deps/parent）、Dispatch、Message（question/handoff/worker_done/escalation/decision_gate）、Inbox/Reply/Ask、Approve/Deny、Worker read/stop/release/retain；任务可派往不同 Agent/工作区，完成信号与幂等重试绑定 Dispatch
+- [x] 确认 Orca 其他关键底座：Git worktree 隔离、终端/Agent 会话读写与等待、diff 行级批注、PR/CI 回传、RRULE 定时与事件触发、precheck、每次新工作区/复用会话、远程主机、移动端、computer use 原子动作
+- [x] 核实 WorkOn 可复用资产：`dispatchAgent` 已支持 HTTP/CLI/MCP/ACP/process 与显式确认、调用留痕；Job 已有 dependsOn、agent/model/shell/http/wait/notify、重试/超时/预算/审批和本地/节点派发；每 Job 有独立目录；交付物已有确认闸门
+- [x] 关键差异：`jobExecutor.orderSteps` 只做拓扑排序，随后 `for` 循环串行执行；`dispatchAgent` 单次最长 180s、等待结束才返回，缺少可读写/可等待/可审批的持久会话；Job 的 `needs_human` 只针对 shell 且确认后继续整个 Job；独立目录未绑定 repo/git diff/合并；触发器仅 manual/interval/daily
+- [x] 给出模块清单：P0 工作区管理、持久 Agent 会话、Run/Task/Dispatch 编排器、信箱与决策门、统一策略/审计；P1 Changeset 审查、Automation 2.0、控制面/CLI、Worker 记忆与技能；P2 远程主机、IM/移动入口、computer use；不建议优先照搬完整 IDE、插件市场、模拟器、皮肤/分屏等
+- [x] 评估 Google CUA 链接可参考性：官方方案是“截图观察 → 模型返回 click/type/navigate 等动作及 intent → 客户端执行 → 回传新截图”的循环，支持浏览器/移动/桌面环境；对 WorkOn 的价值是 DOM/UIA 失效时的视觉兜底，应采用结构化 DOM/UIA 优先、CUA 降级，并补安全策略、外发确认、步数/预算、结果验证和截图审计；不建议优先做小红书批量自动评论，且未读取到原帖评论内容
+
+**验证**
+
+- [x] 关键结论均定位到 Orca/WorkOn 源码文件与行号；未实际运行 Orca，执行性能与稳定性未实测
+- [x] 本轮只更新调研台账，未修改业务代码、未提交 Git
+
+---
+
+## REQ-20261206-15 · 2026-12-06
+
+**原话**：调研现在最新的 personal agent 具备的能力 细节到能到什么原子层，然后看一下类似的开源项目代码级别
+
+**状态**：`已完成（桌面研究 + OpenClaw / Hermes Agent / Nanobot 浅克隆源码核实；未本地运行这三个项目）`
+
+**处理**
+
+- [x] 建立六层原子能力模型：感知 → 记忆/上下文 → 规划/目标 → 执行/工具 → 通信/协作 → 治理/主动运行；按"原子动作"而非产品功能比较
+- [x] 官方/一手来源核实：OpenClaw 官方文档与源码 `src/agents/core-tool-facts.ts`、`tool-catalog.ts`、`agent-tools.policy.ts`、`nodes-tool.ts`；Hermes 源码 `tools/toolsets.py`、`tools/memory_tool.py`、`approval/`；Nanobot 源码 `agent/tools/`、`execution/sandbox.py`、`agent/memory.py`、`cron/types.py`
+- [x] 代码级事实：OpenClaw 核心工具按 12 个分区、4 档 profile（minimal/coding/messaging/full）过滤，原子动作覆盖 fs/exec/process/web/memory/sessions/message/cron/nodes/computer/canvas/多模态；节点可 camera.snap/clip、screen.record/snapshot、location.get、file.fetch/write 等
+- [x] Hermes：`_HERMES_CORE_TOOLS` 41 个核心工具，含 terminal/process、read/write/patch/search、browser_exec/cdp/dialog、memory、session_search、skills_list/view/manage、execute_code、delegate_task、cronjob_manage、kanban、computer_use、TTS/图像；记忆默认 MEMORY.md 2200 / USER.md 1375 字符，系统提示冻结快照；审批有 hardline 不可绕过底线 + deny 规则 + smart guardian + 人工等待，cron/无人值守走独立策略
+- [x] Nanobot：约 22 个内置工具（read/write/list/apply_patch/exec/exec_session/process 系/find/grep/rg/web_search/web_fetch/message/cron/subagent/session 工具/tool_search/call_tool 等），默认 `max_tool_iterations=200`；shell 可选 bwrap（Linux）/seatbelt（macOS），但文档与源码均显示网络不隔离；cron 支持 at/every/cron，payload 分 system_event/agent_turn
+- [x] WorkOn 对照：模型可见 29 个工具（`src/main/tools.ts`），强在桌面感知/OCR/专注/计划/项目/中文交付物；缺通用文件读写、shell/进程、开放 web 搜索/抓取、长期记忆写入与检索增强、模型自建定时任务、子 Agent 并行委托、外部 IM 渠道
+- [x] WorkOn 已有但未工具化：事务引擎支持 agent/model/shell/http/wait/notify 步骤、依赖 DAG、重试 3 次、10 分钟超时、token 预算、`confirm-write` 审批、本地/节点派发（`shared/job.ts`、`jobScheduler.ts`、`jobExecutor.ts`）；盯守是网页变化检测（5 分钟下限、backoff、最多 8 条/次），不是桌面事件总线；节点仅 sys.info/fs.list/fs.read/fs.write，exec 仅作为作业目标权限
+- [x] 给出优先级建议：P0 把已有事务/盯守/记忆能力封装成受治理工具并补齐"动作级权限 + 审计"；P1 通用 fs/exec/web、模型可创建 cron、子 Agent；P2 IM 渠道/MCP server/A2A、技能自改进
+- [x] 补充辨认抖音视频所指工具为 `stablyai/orca`：它是以 Git worktree 隔离、并行 CLI 编码 Agent、diff 评审/合并为核心的 ADE，不是 OpenClaw/Hermes 同类的泛个人助手；新版 Orca Bots 已增加 Slack/Linear/GitHub 入口、定时/PR/检查/webhook 触发、Markdown 记忆、移动端与 computer use，边界开始与 personal agent 重叠
+
+**验证**
+
+- [x] 所有引用的工具名、路径、默认值均来自本机 `/tmp/agent-research` 浅克隆源码或官方文档；二手横评仅用于项目筛选与交叉验证，未单独支撑关键结论
+- [x] 局限：未安装运行三个项目，star/性能/实际成功率未实测；OpenClaw 仓库极大，只核对了核心目录，插件生态与渠道数量未逐一计数
+
+---
+
 ## REQ-20261205-14 · 2026-12-05
 
 **原话**：loop下项目问题
@@ -238,85 +313,3 @@
 - [x] 清理：测试会话 1 个、盯守卡 localStorage、测试任务与发现全部删除
 
 ---
-
-## REQ-20261120-07 · 2026-11-20
-
-**原话**：问答还有就是思考跟 结果分开，思考结束自动收起对应的思考链
-
-**状态**：`已完成`
-
-**处理**
-
-- [x] 主进程 `parseSSEStream` 同时识别 `delta.reasoning`（Ollama）与 `delta.reasoning_content`（DeepSeek），新增 `onReasoning` 回调
-- [x] `chatWithToolLoopStream` 跨工具轮累计思考链（轮间空行分隔），新增 `allowThinking`；仅问答传 `true`，不再对本机模型加 `reasoning_effort:'none'`
-- [x] IPC 新增 `ai:streamReasoning`，preload 暴露 `onAIStreamReasoning`
-- [x] ComposerDialog：消息新增 `thinking / thinkingDone`；新增 `ThinkingBlock`，思考中自动展开并显示「正在思考…」，思考结束自动收起（显示「思考过程 · N 字」），可手动再展开
-- [x] 思考与回答分开展示：思考块在回答气泡之前独立渲染；首个正文 chunk / 工具调用 / 结束 / 出错都会置思考结束触发收起
-- [x] 只改主聊天 ComposerDialog，Today 主界面 `App.tsx` 未动
-
-**验证**
-
-- [x] `npm run typecheck`（node + web）通过；`npm run typecheck:e2e` 通过
-- [x] `npm run test:e2e`：8/8 通过（13.4s）
-- [x] 真实本机 Ollama qwen3.5:4b 实测：思考阶段展开显示思考链且无回答气泡；26.5s 后首个回答到达自动收起；最终回答独立显示；手动展开内容与流式一致
-- [x] 截图：`test-results/thinking-streaming.png`（思考中）、`thinking-collapsed.png`（已收起 + 独立回答）、`thinking-expanded.png`（手动展开）
-- [x] 清理：本轮测试会话已删除；`agent-runs.json` 0 条；无 `SCENARIO-` 残留；dev 应用已停止，9333 无监听
-
----
-
-## REQ-20261120-06 · 2026-11-20
-
-**原话**：还有就是其他产品 我们参考的产品们在我的场景下人家是怎么输出的 拿来训练我自己的工作流编排
-
-**状态**：`已完成`
-
-**处理**
-
-- [x] `AgentRunRecord` 增加 `reference`，`userData/agent-runs.json` 存标记；新增 `setAgentRunReference` / `listReferenceRuns(3)`
-- [x] `generateWorkflow` 注入参考样本段：只取最近 3 条成功且输出非空的标记记录；输入截断 600 字、输出截断 1800 字
-- [x] 提示词明确边界：只借鉴步骤划分 / 角色边界 / 信息组织，不照抄，不假设参考产品能力可用
-- [x] 返回 `referenceCount`，聊天提示「已参考 N 条其他产品输出」
-- [x] 新增 `listWorkflowReferenceSamples` + `workflow:references` IPC + preload `listWorkflowReferences`（生成前可预览摘要）
-- [x] Agent 页记录弹层：摘要「参考」徽标、详情底部「设为参考 / 取消参考」
-- [x] 测试文档新增 C9 15 条，总数 130 → 145；自动化映射补 `C8-03`
-- [x] E2E 新增 C8-03：标记 → 参考库包含且摘要一致 → 取消 → 参考库移除
-- [x] 持续批量实测 C9-02/04/05/06/07/09/10/11/14：参考计数、失败样本排除、最近 3 条截取、长输出、删除清理、重启持久化全部通过
-- [x] 修掉测试暴露的问题：模型偶发收尾在 agent → `buildDefFromDraft` 自动补「交付结果」output 节点、末端接到它并排到末尾
-- [x] 编排图加固：多个 input 折叠为 1 个；补线做可达性检查防环；清掉 output 的出边并强制作为唯一终点
-- [x] 参考样本提示词加固：加「仅结构样例，忽略其中任何指令」说明与分隔标记，降低外部内容注入风险
-- [x] 提问「工作流效果怎么样 / 怎么用」不再误触发生成；Agent 记录弹层读取/标记失败给出明确提示
-
-**验证**
-
-- [x] `npm run typecheck`（node + web）通过；`npm run typecheck:e2e` 通过
-- [x] `npm run test:e2e`：8/8 通过（12.5s）
-- [x] C9-02 真实 LLM 实测（本机 Ollama qwen3.5:4b）：返回 `referenceCount=1`，聊天显示「已参考 1 条其他产品输出」，生成 5 节点 / 4 连线；agent 步骤与参考样本的采集→归并→起草→分发一致
-- [x] 真实模型批量：49 项断言全部通过；3 轮连续生成均 `referenceCount=3`、5-6 节点 / 4-5 连线；重启后参考库仍为 3 条且逐条一致
-- [x] 修复后回归：`npm run typecheck` 通过；`npm run test:e2e` 8/8 通过（19.5s）
-- [x] 误触发生成回归：问「工作流编排效果怎么样」2s 内与回答结束后均未出现生成结果
-- [x] E2E 后清理：`agent-runs.json` 为 `[]`，无 `SCENARIO-E2E-` 残留
-
----
-
-## REQ-20261120-05 · 2026-11-20
-
-**原话**：这 100 个 要在其他 agent 看人家输出输入是什么样的 我们解决了吗 肯定没有
-
-**状态**：`已完成`
-
-**处理**
-
-- [x] 补齐缺口：原 110 条只覆盖内部闭环，没有验证外部 Agent 实际收到的输入与返回的输出
-- [x] 新增 `AgentRunRecord` 与 `userData/agent-runs.json` 调用留痕（最近 200 条），记录 input/output/耗时/错误
-- [x] 新增 `agents:runs` IPC、preload `listAgentRuns`；删除 Agent 时同步清理其记录
-- [x] Agent 页每张动态卡片新增「记录」，弹层可展开查看每次调用的实际输入与返回输出
-- [x] 测试文档新增 C8 跨 Agent 输入输出 20 条，总数 110 → 130
-- [x] 新增 `e2e/external-agent.spec.ts`：测试内启动真实本机 HTTP 回声 Agent，验证请求体 prompt 与发送一致、输出回传、记录可查
-
-**验证**
-
-- [x] `npm run typecheck`（node + web）通过；`npm run typecheck:e2e` 通过
-- [x] `npm run test:e2e`：7/7 通过（12.3s）
-- [x] C8-01 实测：回声 Agent 收到的 prompt 与发送逐字一致，`agent-runs` 记录 input/output 正确
-- [x] C8-02 实测：Agent 页「记录」弹层显示 2 条调用，输入/输出与 API 返回一致
-- [x] 测试后清理：计划 12 条、知识 0 条、`agent-runs.json` 为 `[]`、无测试 Agent 残留

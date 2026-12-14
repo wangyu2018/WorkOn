@@ -182,15 +182,38 @@ function expandHome(input: string): string {
   return input
 }
 
+function realPathForBoundary(input: string): string {
+  try {
+    return fs.realpathSync(input)
+  } catch {
+    throw new Error(`工作目录不存在：${input}`)
+  }
+}
+
+function isPathInside(root: string, target: string): boolean {
+  const rel = path.relative(root, target)
+  return rel === '' || (!!rel && !rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel))
+}
+
 export function safeCwd(input?: string): string {
-  const resolved = path.resolve(expandHome(input ?? ''))
-  const home = path.resolve(HOME)
-  if (!resolved.startsWith(home + path.sep) && resolved !== home) {
-    throw new Error('工作目录必须位于当前用户主目录内')
+  const resolvedInput = path.resolve(expandHome(input ?? ''))
+  if (!exists(resolvedInput) || !fs.statSync(resolvedInput).isDirectory()) {
+    throw new Error(`工作目录不存在：${resolvedInput}`)
   }
-  if (!exists(resolved) || !fs.statSync(resolved).isDirectory()) {
-    throw new Error(`工作目录不存在：${resolved}`)
+  // 同时解析输入与允许根的真实路径，避免 HOME 内的 symlink 指向外部后绕过边界。
+  const resolved = realPathForBoundary(resolvedInput)
+  const home = realPathForBoundary(path.resolve(HOME))
+  // 隔离 E2E / 便携模式的 userData 可能位于 HOME 外；只额外放行 Job 工作区，
+  // 不放开整个 userData（其中可能有 Agent 配置、令牌和数据库）或整个 /tmp。
+  const userData = process.env.WORKON_USER_DATA_DIR
+  const workspaceRootInput = userData ? path.join(path.resolve(userData), 'job-workspaces') : ''
+  const jobWorkspaceRoot = workspaceRootInput && exists(workspaceRootInput)
+    ? realPathForBoundary(workspaceRootInput)
+    : null
+  if (!isPathInside(home, resolved) && !(jobWorkspaceRoot && isPathInside(jobWorkspaceRoot, resolved))) {
+    throw new Error('工作目录必须位于当前用户主目录内或 WorkOn 作业工作区内')
   }
+  if (!fs.statSync(resolved).isDirectory()) throw new Error(`工作目录不存在：${resolved}`)
   return resolved
 }
 

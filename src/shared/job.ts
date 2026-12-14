@@ -52,6 +52,10 @@ export interface JobAgentStep extends JobStepBase {
   kind: 'agent'
   goal: string
   system?: string
+  /** 指定 Agent 连接器；缺省由执行器选择默认 Agent */
+  agentId?: string
+  /** 单次 Agent 调用超时；缺省 180 秒，且不超过作业剩余时间 */
+  timeoutMs?: number
   /** 允许的工具名；缺省 shell / fs.read / fs.write / http.fetch / finish */
   tools?: string[]
   maxTurns?: number
@@ -101,20 +105,79 @@ export type JobStep =
 
 export interface JobPlan {
   steps: JobStep[]
+  /** parallel-workers：两个无依赖 Worker + 一个依赖二者的汇总步骤 */
+  template?: 'parallel-workers'
+  version?: number
+}
+
+export type StepStatus = 'pending' | 'running' | 'waiting' | 'needs_human' | 'succeeded' | 'failed' | 'skipped'
+
+export interface JobArtifact {
+  /** 相对于本次步骤工作目录的 POSIX 路径 */
+  path: string
+  size: number
+  modifiedAt: number
+  /** 仅小体积文本文件包含预览 */
+  preview?: string
+  /** 未读取内容的原因，如 binary / too-large / too-many-files */
+  skippedReason?: 'binary' | 'too-large' | 'unsupported'
+}
+
+export interface StepResultRef {
+  kind: 'agent-workspace'
+  jobId: string
+  stepId: string
+  attempt: number
+  /** 步骤工作目录（主进程绝对路径；不直接暴露给不可信渲染输入） */
+  cwd: string
+  files: JobArtifact[]
+  truncated: boolean
 }
 
 export interface StepState {
-  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped'
+  status: StepStatus
   output?: string
   error?: string
   startedAt?: number
   endedAt?: number
   /** wait 步骤的唤醒时间；重启后按这个时间续等，不重新计时 */
   wakeAt?: number
+  /** 当前步骤尝试序号；每次失败重跑或人工重跑递增 */
+  attempt?: number
+  dispatchId?: string
+  resultRef?: StepResultRef
+  needsHumanReason?: 'shell-approval' | 'unknown-agent-result'
   /** agent 步骤的多轮上下文；仅云端持久化使用 */
   messages?: Array<{ role: string; content: string; toolCallId?: string }>
   turns?: number
   tokens?: number
+}
+
+export type DispatchState = 'dispatching' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'abandoned'
+export type DispatchOutcome = 'succeeded' | 'failed' | 'cancelled' | 'unknown'
+
+export interface AgentDispatchRecord {
+  id: string
+  jobId: string
+  stepId: string
+  /** Job 执行轮次，用于区分同一作业的重试 */
+  jobAttempt: number
+  /** 步骤尝试序号，用于区分同一步骤的重试 / 人工恢复 */
+  attempt: number
+  idempotencyKey: string
+  agentId: string
+  cwd: string
+  state: DispatchState
+  outcome?: DispatchOutcome
+  runId?: string
+  startedAt: number
+  updatedAt: number
+  endedAt?: number
+  error?: string
+  output?: string
+  resultRef?: StepResultRef
+  /** 已忽略的完成 / 错误事件数量，用于审计迟到回调 */
+  ignoredEvents?: number
 }
 
 export interface JobRecord {
@@ -139,6 +202,8 @@ export interface JobRecord {
   lastError?: string
   result?: string
   stepStates: Record<string, StepState>
+  /** 本地 Agent 派发记录；旧数据缺省为空数组 */
+  dispatches?: AgentDispatchRecord[]
   /** 云端已上报的最后事件序号 */
   serverSeq?: number
 }

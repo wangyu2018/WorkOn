@@ -397,6 +397,18 @@ function toView(rec: InternalRecord, probe: AgentProbeResult): AgentView {
   }
 }
 
+/**
+ * 旧版 Job 步骤没有 agentId 时的兼容选择。
+ * 只从本机已启用且支持 dispatch 的连接器中选择最近使用的一个；
+ * 不读取其他步骤的 agentId，避免把 Worker A 的配置隐式借给 Worker B。
+ */
+export function resolveDefaultAgentId(): string | null {
+  const candidates = loadStore().records
+    .filter((rec) => rec.enabled && adapters().resolve(rec)?.capabilities(rec)?.dispatch)
+    .sort((a, b) => (b.lastActive ?? b.updatedAt) - (a.lastActive ?? a.updatedAt))
+  return candidates[0]?.id ?? null
+}
+
 export async function listAgents(): Promise<AgentListResult> {
   const st = loadStore()
   const builtins = await builtinViews()
@@ -544,43 +556,70 @@ export async function cancelAgentDispatches(): Promise<number> {
   return runs.length
 }
 
-export async function dispatchAgent(id: string, prompt: string, cwd?: string, confirm?: boolean): Promise<AgentRunResult> {
+export interface DetailedAgentRunResult extends AgentRunResult {
+  runId?: string
+  cancelled: boolean
+}
+
+/**
+ * 详细派发入口：供 Job Dispatch 记录 runId / 取消状态。
+ * 旧 dispatchAgent 只返回 AgentRunResult，保持 IPC 兼容。
+ */
+export async function dispatchAgentDetailed(
+  id: string,
+  prompt: string,
+  cwd?: string,
+  confirm?: boolean,
+  options?: { timeoutMs?: number; onHandle?: (handle: AgentRunHandle) => void }
+): Promise<DetailedAgentRunResult> {
   const started = Date.now()
-  if (!confirm) return { ok: false, agentId: id, output: '', error: '需要显式确认后才能派发任务', durationMs: 0 }
+  const invalid = (error: string, durationMs = 0): DetailedAgentRunResult => ({
+    ok: false, agentId: id, output: '', error, durationMs, cancelled: false
+  })
+  if (!confirm) return invalid('需要显式确认后才能派发任务')
   const text = String(prompt ?? '').trim()
-  if (!text) return { ok: false, agentId: id, output: '', error: '任务内容为空', durationMs: 0 }
-  if (text.length > 8000) return { ok: false, agentId: id, output: '', error: '任务内容超过 8000 字', durationMs: 0 }
+  if (!text) return invalid('任务内容为空')
+  if (text.length > 8000) return invalid('任务内容超过 8000 字')
   const st = loadStore()
   const rec = st.records.find((r) => r.id === id)
-  if (!rec) return { ok: false, agentId: id, output: '', error: 'Agent 不存在', durationMs: 0 }
-  if (!rec.enabled) return { ok: false, agentId: id, output: '', error: 'Agent 已停用', durationMs: 0 }
+  if (!rec) return invalid('Agent 不存在')
+  if (!rec.enabled) return invalid('Agent 已停用')
   let workdir: string
   try { workdir = safeCwd(cwd || rec.cwd) } catch (e) {
-    return { ok: false, agentId: id, output: '', error: (e as Error).message, durationMs: Date.now() - started }
+    return invalid((e as Error).message, Date.now() - started)
   }
 
   const adapter = adapters().resolve(rec)
   if (!adapter) {
     const error = `没有可用的 ${rec.protocol} 适配器`
     recordRun(rec, text, '', false, error, started)
-    return { ok: false, agentId: id, output: '', error, durationMs: Date.now() - started }
+    return invalid(error, Date.now() - started)
   }
 
   let handle: AgentRunHandle
   try {
-    handle = await adapter.start(rec, { agentId: rec.id, prompt: text, cwd: workdir, timeoutMs: 180_000 })
+    handle = await adapter.start(rec, {
+      agentId: rec.id,
+      prompt: text,
+      cwd: workdir,
+      timeoutMs: options?.timeoutMs ?? 180_000
+    })
   } catch (e) {
     const error = (e as Error).message
     recordRun(rec, text, '', false, error, started)
-    return { ok: false, agentId: id, output: '', error, durationMs: Date.now() - started }
+    return invalid(error, Date.now() - started)
   }
+  options?.onHandle?.(handle)
 
   let output = ''
   let error: string | undefined
   let ok = false
+  let cancelled = false
+  let runId = handle.runId
   activeRuns.add(handle)
   try {
     for await (const event of handle.events) {
+      if ('runId' in event && event.runId) runId = event.runId
       if (event.type === 'text_delta') {
         output += event.text
       } else if (event.type === 'run_done') {
@@ -589,6 +628,7 @@ export async function dispatchAgent(id: string, prompt: string, cwd?: string, co
       } else if (event.type === 'run_error') {
         error = event.error
       } else if (event.type === 'run_cancelled') {
+        cancelled = true
         error = '已手动停止'
       }
     }
@@ -611,5 +651,24 @@ export async function dispatchAgent(id: string, prompt: string, cwd?: string, co
   rec.lastError = result.ok ? undefined : result.error
   saveStore()
   recordRun(rec, text, result.output, result.ok, result.error, started)
-  return { ok: result.ok, agentId: id, output: result.output, error: result.error, durationMs: result.durationMs }
+  return {
+    ok: result.ok,
+    agentId: id,
+    output: result.output,
+    error: result.error,
+    durationMs: result.durationMs,
+    runId,
+    cancelled: cancelled || (!result.ok && result.error === '已手动停止')
+  }
+}
+
+export async function dispatchAgent(id: string, prompt: string, cwd?: string, confirm?: boolean): Promise<AgentRunResult> {
+  const result = await dispatchAgentDetailed(id, prompt, cwd, confirm)
+  return {
+    ok: result.ok,
+    agentId: result.agentId,
+    output: result.output,
+    error: result.error,
+    durationMs: result.durationMs
+  }
 }

@@ -52,9 +52,10 @@ import type { WorkflowDef, WorkflowRunRequest } from '@shared/workflow'
 import type { TraceEvalCaseInput } from '@shared/trace'
 import { listWorkflowRuns, runWorkflowById } from './workflowRunner'
 import { createWatchTask, listWatchSnapshot, patchWatchTask, removeWatchTask, runWatchNow } from './watch'
-import { approveJob, cancelJob as cancelAgentJob, getJobSnapshot, runCommitmentNow } from './jobScheduler'
+import { approveJob, cancelJob as cancelAgentJob, getJobSnapshot, runCommitmentNow, retryUnknownAgentStep } from './jobScheduler'
 import { listJobEvents, patchCommitment, removeCommitment, saveCommitment } from './jobStore'
 import type { CommitmentRecord, JobPolicy, JobPlan, JobTarget, JobTrigger } from '@shared/job'
+import { validateJobPlan } from '@shared/jobPlan'
 import { getGraph, analyzeGraph, graphNeighbors, rebuildGraph } from './graph'
 import {
   attachBrowserGuest, detachBrowserGuest, browserNavigate, browserBack, browserForward,
@@ -234,6 +235,8 @@ export function registerIpc(): void {
         status?: CommitmentRecord['status']
       }
     ) => {
+      const validation = validateJobPlan(input.plan)
+      if (!validation.ok) throw new Error(validation.error)
       const saved = saveCommitment(input)
       sendTo('main', 'job:changed', {})
       return saved
@@ -242,6 +245,10 @@ export function registerIpc(): void {
   ipcMain.handle(
     'jobs:patchCommitment',
     (_e, id: string, patch: Partial<CommitmentRecord>) => {
+      if (patch.plan) {
+        const validation = validateJobPlan(patch.plan)
+        if (!validation.ok) throw new Error(validation.error)
+      }
       const out = patchCommitment(String(id), patch)
       sendTo('main', 'job:changed', {})
       return out
@@ -257,6 +264,9 @@ export function registerIpc(): void {
   )
   ipcMain.handle('jobs:cancel', (_e, jobId: string) => cancelAgentJob(String(jobId)))
   ipcMain.handle('jobs:approve', (_e, jobId: string) => approveJob(String(jobId)))
+  ipcMain.handle('jobs:retryAgentStep', (_e, jobId: string, stepId: string) =>
+    retryUnknownAgentStep(String(jobId), String(stepId))
+  )
   ipcMain.handle('jobs:events', (_e, jobId: string, limit?: number) =>
     listJobEvents(String(jobId), Number(limit) || 50)
   )
