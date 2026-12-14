@@ -6,7 +6,7 @@
 
 **原话**：可以 干（确认开始实施 Orca 对照后的首个最小闭环）
 
-**状态**：`已完成（R2 独立 Review=pass；改动未 commit / 未 push）`
+**状态**：`已完成（R2 独立 Review=pass；已提交 9b58602 并推送 gitee/origin main）`
 
 **处理**
 
@@ -25,7 +25,7 @@
 - [x] 既有 Playwright（全新隔离档案、真实 1920×1080 窗口）：19 passed / 2 skipped / 0 failed / 18.7s；首启采集授权遮罩选“先不采集”后全通过
 - [x] 真实 IPC/UI：危险步骤 ID 被拒；wait Job 首次取消 true、再次 false，Job=canceled 且无重跑按钮；未使用真实模型或付费 Agent
 - [x] 隔离 userData、临时 Agent/Commitment/Job/工作区及临时测试目录已清理；1180px 下既有回顾窄布局问题另记录，未宣称修复
-- [ ] 独立 Review=pass 后才置为 `已完成`；若 fail，问题进入 tasks.md 并修复复验
+- [x] R2 独立 Review=pass（5 条 advisory 未修复、不阻塞）；用户确认后提交并推送 `gitee/main`、`origin/main`
 
 ---
 
